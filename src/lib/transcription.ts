@@ -51,11 +51,11 @@ export const useTranscription = (item: Item) => {
     console.log('Transcribing item', item);
     const settings = loadSettings();
 
-    if (
-      (settings.api.provider === 'custom' &&
-        settings.api.baseUrl === undefined) ||
-      (settings.api.provider !== 'custom' && settings.api.token === '')
-    ) {
+    // Only custom endpoints may work without an API key
+    const isCustomEndpoint =
+      settings.api.provider === 'custom' && settings.api.baseUrl !== undefined;
+
+    if (!isCustomEndpoint && settings.api.token === '') {
       BdApi.UI.alert(
         'Invalid configuration',
         'Please configure your API access in the plugin settings.',
@@ -78,7 +78,7 @@ export const useTranscription = (item: Item) => {
         settings.api.model ?? getDefaultModel(settings.api),
       );
 
-      const baseURL = getBaseUrl(settings.api);
+      const baseURL = getBaseUrl(settings.api).replace(/\/+$/, '');
       const openaiResponse = await fetch(`${baseURL}/audio/transcriptions`, {
         method: 'POST',
         body: formData,

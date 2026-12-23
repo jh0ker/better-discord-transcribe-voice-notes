@@ -148,7 +148,9 @@ function makeSettingsPanelConfig(currentSettings: Settings) {
           name: 'API Key',
           note:
             'Your API token. Will be stored unencrypted on your computer.' +
-            (provider === 'custom' ? '' : ' Required.'),
+            (provider === 'custom'
+              ? ' Required unless you set a custom base URL.'
+              : ' Required.'),
           value: currentSettings.api.token,
         },
         {
