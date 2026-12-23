@@ -2,6 +2,7 @@ import type { Meta, Plugin } from 'betterdiscord/plugin';
 
 import { Item, WithTranscribeButton } from './components/transcribe-button';
 import { SettingsPanel } from './components/settings-panel';
+import { migrateSettings } from './lib/data';
 import { bdApi } from './lib/shared';
 import { CHANGELOG } from './changelog';
 
@@ -94,6 +95,8 @@ class TranscribeVoiceNotes implements Plugin {
   }
 
   migrate() {
+    migrateSettings();
+
     const versionKey = 'version';
     const previousVersion = bdApi.Data.load(versionKey);
     const currentVersion = this.meta.version;
