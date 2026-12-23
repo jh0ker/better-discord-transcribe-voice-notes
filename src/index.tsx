@@ -29,23 +29,21 @@ class TranscribeVoiceNotes implements Plugin {
     );
 
     this.abortControllerModuleSearch?.abort();
-    this.abortControllerModuleSearch = new AbortController();
-    const timeoutSignal = AbortSignal.timeout(3000);
-    const AttachmentModule = await bdApi.Webpack.waitForModule<
-      Record<string, unknown> | undefined
-    >(attachmentModuleFilter, {
-      signal: AbortSignal.any([
-        this.abortControllerModuleSearch.signal,
-        timeoutSignal,
-      ]),
-    });
+    const abortController = new AbortController();
+    this.abortControllerModuleSearch = abortController;
 
-    if (this.abortControllerModuleSearch.signal.aborted) {
-      console.warn('Plugin loading aborted');
-      return;
-    } else if (AttachmentModule === undefined) {
+    // Discord may still load the module later, so report the error but keep waiting.
+    const errorTimeout = setTimeout(() => {
       console.error('Could not find AttachmentModule');
       this.showPluginLoadingError();
+    }, 10_000);
+    const AttachmentModule = await bdApi.Webpack.waitForModule<
+      Record<string, unknown>
+    >(attachmentModuleFilter, { signal: abortController.signal });
+    clearTimeout(errorTimeout);
+
+    if (abortController.signal.aborted) {
+      console.warn('Plugin loading aborted');
       return;
     }
 
