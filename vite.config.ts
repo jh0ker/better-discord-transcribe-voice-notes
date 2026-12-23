@@ -53,6 +53,8 @@ export default defineConfig(() => ({
   ],
   build: {
     outDir: OUT_DIR,
+    // Keep the README in the output directory
+    emptyOutDir: false,
     lib: {
       entry: resolve(__dirname, 'src/index.tsx'),
       name: config.name,
