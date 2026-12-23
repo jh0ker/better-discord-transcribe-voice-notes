@@ -36,7 +36,7 @@ const TranscribeButton: React.FC<TranscribeButtonProps> = ({ item }) => {
     return <React.Fragment></React.Fragment>;
   }
 
-  const { transcription, isLoading, isError, failureReason, transcribeItem } =
+  const { transcription, isLoading, error, transcribeItem } =
     useTranscription(item);
 
   return (
@@ -61,7 +61,7 @@ const TranscribeButton: React.FC<TranscribeButtonProps> = ({ item }) => {
           } as const
         }
       >
-        {isError && (
+        {error !== undefined && (
           <React.Fragment>
             Error: <br />
             <pre
@@ -70,11 +70,15 @@ const TranscribeButton: React.FC<TranscribeButtonProps> = ({ item }) => {
                 whiteSpace: 'pre-wrap',
               }}
             >
-              {JSON.stringify(failureReason, null, 2)}
+              {error}
             </pre>
           </React.Fragment>
         )}
-        {transcription}
+        {transcription?.trim() === '' ? (
+          <i>No speech detected.</i>
+        ) : (
+          transcription
+        )}
       </p>
       {transcription === undefined && (
         <BdApi.Components.Button
