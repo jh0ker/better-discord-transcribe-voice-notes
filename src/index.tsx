@@ -21,7 +21,8 @@ class TranscribeVoiceNotes implements Plugin {
     bdApi.DOM.addStyle(this.meta.name, styles);
 
     // --- Patches ---
-    const voiceNoteFilter = bdApi.Webpack.Filters.byStrings(
+    // The component reading these fields is not exported, so match the module source.
+    const attachmentModuleFilter = bdApi.Webpack.Filters.bySource(
       '.duration_secs',
       '.waveform',
       '.url',
@@ -30,83 +31,58 @@ class TranscribeVoiceNotes implements Plugin {
     this.abortControllerModuleSearch?.abort();
     this.abortControllerModuleSearch = new AbortController();
     const timeoutSignal = AbortSignal.timeout(3000);
-    const VoiceNoteComponent = await bdApi.Webpack.waitForModule(
-      voiceNoteFilter,
-      {
-        searchExports: true,
-        signal: AbortSignal.any([
-          this.abortControllerModuleSearch.signal,
-          timeoutSignal,
-        ]),
-      },
-    );
+    const AttachmentModule = await bdApi.Webpack.waitForModule<
+      Record<string, unknown> | undefined
+    >(attachmentModuleFilter, {
+      signal: AbortSignal.any([
+        this.abortControllerModuleSearch.signal,
+        timeoutSignal,
+      ]),
+    });
 
     if (this.abortControllerModuleSearch.signal.aborted) {
       console.warn('Plugin loading aborted');
       return;
-    } else if (VoiceNoteComponent === undefined) {
-      console.error('Could not find VoiceNoteComponent');
+    } else if (AttachmentModule === undefined) {
+      console.error('Could not find AttachmentModule');
       this.showPluginLoadingError();
       return;
     }
 
-    const VoiceNoteModule: any = bdApi.Webpack.getModule((m) =>
-      Object.values(m).includes(VoiceNoteComponent),
+    const componentKeys = Object.keys(AttachmentModule).filter(
+      (key) => typeof AttachmentModule[key] === 'function',
     );
 
-    if (VoiceNoteModule === undefined) {
-      console.error('Could not find VoiceNoteModule');
-      this.showPluginLoadingError();
-      return;
-    }
-    // console.log('VoiceNoteModule', VoiceNoteModule);
-
-    const voiceNoteComponentKey = Object.entries(VoiceNoteModule).find(
-      ([key, value]) => value === VoiceNoteComponent,
-    )?.[0];
-    // console.log('voiceNoteComponentKey', voiceNoteComponentKey);
-
-    if (!voiceNoteComponentKey) {
-      console.error('Could not find voiceNoteComponentKey');
+    if (componentKeys.length === 0) {
+      console.error('Could not find any components in AttachmentModule');
       this.showPluginLoadingError();
       return;
     }
 
-    // console.log(
-    //   'VoiceNoteModule[voiceNoteComponentKey]',
-    //   VoiceNoteModule[voiceNoteComponentKey]
-    // );
+    // The exports for voice notes and other attachments can't be told apart by
+    // their source, so patch all of them and check the item when rendering.
+    for (const key of componentKeys) {
+      bdApi.Patcher.instead(
+        AttachmentModule as any,
+        key,
+        (thisObject, methodArguments, OriginalComponent) => {
+          const originalNode = OriginalComponent(...methodArguments);
 
-    bdApi.Patcher.instead(
-      VoiceNoteModule,
-      voiceNoteComponentKey,
-      (thisObject, methodArguments, OriginalComponent) => {
-        // console.log('thisObject', thisObject);
-        // console.log('methodArguments', methodArguments);
-        // console.log('returnValue', OriginalComponent);
+          const item = (methodArguments[0] as { item?: Item } | undefined)
+            ?.item;
 
-        const originalNode = OriginalComponent(...methodArguments);
-
-        try {
-          const props = methodArguments[0] as Record<string, unknown>;
-
-          if (!('item' in props)) {
+          if (!item?.originalItem?.waveform) {
             return originalNode;
           }
-
-          const item = props['item'] as Item;
 
           return (
             <WithTranscribeButton item={item}>
               {originalNode}
             </WithTranscribeButton>
           );
-        } catch (e) {
-          console.error(e);
-          return originalNode;
-        }
-      },
-    );
+        },
+      );
+    }
   }
 
   stop(): void {

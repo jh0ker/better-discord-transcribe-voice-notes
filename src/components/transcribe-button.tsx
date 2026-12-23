@@ -12,7 +12,8 @@ type OriginalItem = {
   size: Number;
   spoiler: boolean;
   url: string;
-  waveform: string;
+  /** Only set for voice notes. */
+  waveform?: string;
 };
 
 export type Item = {
