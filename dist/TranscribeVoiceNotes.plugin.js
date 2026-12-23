@@ -1,6 +1,6 @@
 /**
  * @name TranscribeVoiceNotes
- * @version 0.1.5
+ * @version 0.1.6
  * @author jh0ker
  * @authorId 325250926795554816
  * @description Transcribes voice notes in Discord using STT (speech-to-text). Requires your own API key (OpenAI or compatible API).
@@ -11,33 +11,53 @@
   const bdApi = new BdApi("TranscribeVoiceNotes");
   const SETTINGS_KEY = `settings`;
   const transcriptionCache = /* @__PURE__ */ new Map();
+  const DEFAULT_PROVIDER = "custom";
   const loadSettings = () => {
-    const savedSettings = bdApi.Data.load(SETTINGS_KEY) ?? {};
-    const defaultSettings = {
+    const saved = bdApi.Data.load(SETTINGS_KEY) ?? {};
+    const provider = saved.api?.provider ?? DEFAULT_PROVIDER;
+    return {
       api: {
         type: "openai",
-        provider: "custom",
-        baseUrl: void 0,
-        token: "",
-        model: void 0
+        provider,
+        baseUrl: saved.api?.baseUrl,
+        token: saved.providers?.[provider]?.token ?? "",
+        model: saved.providers?.[provider]?.model
       }
     };
-    let category;
-    for (category in defaultSettings) {
-      Object.assign(defaultSettings[category], savedSettings[category]);
-    }
-    return defaultSettings;
   };
   const saveSetting = (category, id, value) => {
     if (category === "api" && id === "baseUrl" && value === "" || category === "api" && id === "model" && value === "") {
       value = void 0;
     }
-    const settings = bdApi.Data.load(SETTINGS_KEY) ?? {};
-    if (settings[category] === void 0) {
-      settings[category] = {};
+    const saved = bdApi.Data.load(SETTINGS_KEY) ?? {};
+    if (id === "token" || id === "model") {
+      const provider = saved.api?.provider ?? DEFAULT_PROVIDER;
+      saved.providers = {
+        ...saved.providers,
+        [provider]: { ...saved.providers?.[provider], [id]: value }
+      };
+    } else {
+      saved.api = { ...saved.api, [id]: value };
     }
-    settings[category][id] = value;
-    bdApi.Data.save(SETTINGS_KEY, settings);
+    bdApi.Data.save(SETTINGS_KEY, saved);
+  };
+  const migrateSettings = () => {
+    const saved = bdApi.Data.load(SETTINGS_KEY) ?? {};
+    const { token, model, ...api } = saved.api ?? {};
+    if (token === void 0 && model === void 0) return;
+    const provider = api.provider ?? DEFAULT_PROVIDER;
+    bdApi.Data.save(SETTINGS_KEY, {
+      ...saved,
+      api,
+      providers: {
+        ...saved.providers,
+        [provider]: {
+          ...saved.providers?.[provider],
+          ...token !== void 0 && { token },
+          ...model !== void 0 && { model }
+        }
+      }
+    });
   };
   const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
   const OPENAI_DEFAULT_MODEL = "whisper-1";
@@ -65,58 +85,82 @@
         return CUSTOM_DEFAULT_MODEL;
     }
   };
+  const pendingTranscriptions = /* @__PURE__ */ new Map();
+  const fetchTranscription = async (item, settings) => {
+    const voiceNoteResponse = await fetch(item.originalItem.proxy_url);
+    if (!voiceNoteResponse.ok) {
+      throw new Error(`Could not download the voice note (HTTP ${voiceNoteResponse.status})`);
+    }
+    const voiceNoteBlob = await voiceNoteResponse.blob();
+    const formData = new FormData();
+    formData.append("file", voiceNoteBlob, item.originalItem.filename);
+    formData.append("model", settings.model ?? getDefaultModel(settings));
+    const baseURL = getBaseUrl(settings).replace(/\/+$/, "");
+    const openaiResponse = await fetch(`${baseURL}/audio/transcriptions`, {
+      method: "POST",
+      body: formData,
+      headers: {
+        Authorization: `Bearer ${settings.token}`
+      }
+    });
+    if (!openaiResponse.ok) {
+      throw await openaiResponse.json().catch(() => new Error(`The API responded with HTTP ${openaiResponse.status}`));
+    }
+    const { text } = await openaiResponse.json();
+    return text;
+  };
+  const getTranscription = async (item, settings) => {
+    const cached = transcriptionCache.get(item.uniqueId);
+    if (cached !== void 0) return cached;
+    let request = pendingTranscriptions.get(item.uniqueId);
+    if (request === void 0) {
+      request = fetchTranscription(item, settings).then((text) => {
+        transcriptionCache.set(item.uniqueId, text);
+        return text;
+      }).finally(() => pendingTranscriptions.delete(item.uniqueId));
+      pendingTranscriptions.set(item.uniqueId, request);
+    }
+    return request;
+  };
+  const formatError = (error) => error instanceof Error ? error.message : JSON.stringify(error, null, 2);
   const useTranscription = (item) => {
     const [transcription, setTranscription] = React.useState(
       () => transcriptionCache.get(item.uniqueId)
     );
     const [isLoading, setIsLoading] = React.useState(false);
-    const [isError, setIsError] = React.useState(false);
-    const [failureReason, setFailureReason] = React.useState();
+    const [error, setError] = React.useState();
+    const showResult = React.useCallback(async (request) => {
+      setIsLoading(true);
+      setError(void 0);
+      try {
+        setTranscription(await request);
+      } catch (e) {
+        setError(formatError(e));
+        console.error(e);
+      }
+      setIsLoading(false);
+    }, []);
+    React.useEffect(() => {
+      const request = pendingTranscriptions.get(item.uniqueId);
+      if (request !== void 0) showResult(request);
+    }, [item.uniqueId, showResult]);
     const transcribeItem = React.useCallback(async () => {
       console.log("Transcribing item", item);
       const settings = loadSettings();
-      if (settings.api.provider === "custom" && settings.api.baseUrl === void 0 || settings.api.provider !== "custom" && settings.api.token === "") {
+      const isCustomEndpoint = settings.api.provider === "custom" && settings.api.baseUrl !== void 0;
+      if (!isCustomEndpoint && settings.api.token === "") {
         BdApi.UI.alert(
           "Invalid configuration",
           "Please configure your API access in the plugin settings."
         );
         return;
       }
-      try {
-        setIsLoading(true);
-        const voiceNoteResponse = await fetch(item.originalItem.proxy_url);
-        const voiceNoteBlob = await voiceNoteResponse.blob();
-        const formData = new FormData();
-        formData.append("file", voiceNoteBlob, item.originalItem.filename);
-        formData.append("model", settings.api.model ?? getDefaultModel(settings.api));
-        const baseURL = getBaseUrl(settings.api);
-        const openaiResponse = await fetch(`${baseURL}/audio/transcriptions`, {
-          method: "POST",
-          body: formData,
-          headers: {
-            Authorization: `Bearer ${settings.api.token}`
-          }
-        });
-        const openaiResponseJson = await openaiResponse.json();
-        if (!openaiResponse.ok) {
-          throw openaiResponseJson;
-        }
-        transcriptionCache.set(item.uniqueId, openaiResponseJson.text);
-        setTranscription(openaiResponseJson.text);
-        setIsLoading(false);
-        setIsError(false);
-      } catch (e) {
-        setIsLoading(false);
-        setIsError(true);
-        setFailureReason(e);
-        console.error(e);
-      }
-    }, [item]);
+      await showResult(getTranscription(item, settings.api));
+    }, [item, showResult]);
     return {
       transcription,
       isLoading,
-      isError,
-      failureReason,
+      error,
       transcribeItem
     };
   };
@@ -124,7 +168,7 @@
     if (item.type !== "AUDIO") {
       return BdApi.React.createElement(React.Fragment, null);
     }
-    const { transcription, isLoading, isError, failureReason, transcribeItem } = useTranscription(item);
+    const { transcription, isLoading, error, transcribeItem } = useTranscription(item);
     return BdApi.React.createElement(
       "div",
       {
@@ -146,7 +190,7 @@
             whiteSpace: "break-spaces"
           }
         },
-        isError && BdApi.React.createElement(
+        error !== void 0 && BdApi.React.createElement(
           React.Fragment,
           null,
           "Error: ",
@@ -159,10 +203,10 @@
                 whiteSpace: "pre-wrap"
               }
             },
-            JSON.stringify(failureReason, null, 2)
+            error
           )
         ),
-        transcription
+        transcription?.trim() === "" ? BdApi.React.createElement("i", null, "No speech detected.") : transcription
       ),
       transcription === void 0 && BdApi.React.createElement(
         BdApi.Components.Button,
@@ -314,7 +358,7 @@
             type: "text",
             id: "token",
             name: "API Key",
-            note: "Your API token. Will be stored unencrypted on your computer." + (provider === "custom" ? "" : " Required."),
+            note: "Your API token. Will be stored unencrypted on your computer." + (provider === "custom" ? " Required unless you set a custom base URL." : " Required."),
             value: currentSettings.api.token
           },
           {
@@ -330,6 +374,30 @@
     ];
   }
   const CHANGELOG = {
+    "0.1.6": {
+      blurb: "Discord moved things around again",
+      changes: [
+        {
+          type: "fixed",
+          title: "Fixed",
+          items: [
+            "The plugin works again with the latest Discord version",
+            "The plugin still loads if Discord takes long to start",
+            "Leaving the base URL empty now uses OpenAI, as the settings say",
+            'Errors show a readable message instead of "{}"',
+            "Leaving a channel while transcribing no longer lets you start a second request"
+          ]
+        },
+        {
+          type: "changed",
+          title: "Changed",
+          items: [
+            "Each provider preset keeps its own API key and model. Your current ones stay with the preset you have selected.",
+            'Voice notes without speech show "No speech detected"'
+          ]
+        }
+      ]
+    },
     "0.1.5": {
       blurb: "New Discord, new problems",
       changes: [
@@ -380,60 +448,48 @@
     async start() {
       this.migrate();
       bdApi.DOM.addStyle(this.meta.name, styles);
-      const voiceNoteFilter = bdApi.Webpack.Filters.byStrings(
+      const attachmentModuleFilter = bdApi.Webpack.Filters.bySource(
         ".duration_secs",
         ".waveform",
         ".url"
       );
       this.abortControllerModuleSearch?.abort();
-      this.abortControllerModuleSearch = new AbortController();
-      const timeoutSignal = AbortSignal.timeout(3e3);
-      const VoiceNoteComponent = await bdApi.Webpack.waitForModule(voiceNoteFilter, {
-        searchExports: true,
-        signal: AbortSignal.any([this.abortControllerModuleSearch.signal, timeoutSignal])
+      const abortController = new AbortController();
+      this.abortControllerModuleSearch = abortController;
+      const errorTimeout = setTimeout(() => {
+        console.error("Could not find AttachmentModule");
+        this.showPluginLoadingError();
+      }, 1e4);
+      const AttachmentModule = await bdApi.Webpack.waitForModule(attachmentModuleFilter, {
+        signal: abortController.signal
       });
-      if (this.abortControllerModuleSearch.signal.aborted) {
+      clearTimeout(errorTimeout);
+      if (abortController.signal.aborted) {
         console.warn("Plugin loading aborted");
         return;
-      } else if (VoiceNoteComponent === void 0) {
-        console.error("Could not find VoiceNoteComponent");
-        this.showPluginLoadingError();
-        return;
       }
-      const VoiceNoteModule = bdApi.Webpack.getModule(
-        (m) => Object.values(m).includes(VoiceNoteComponent)
+      const componentKeys = Object.keys(AttachmentModule).filter(
+        (key) => typeof AttachmentModule[key] === "function"
       );
-      if (VoiceNoteModule === void 0) {
-        console.error("Could not find VoiceNoteModule");
+      if (componentKeys.length === 0) {
+        console.error("Could not find any components in AttachmentModule");
         this.showPluginLoadingError();
         return;
       }
-      const voiceNoteComponentKey = Object.entries(VoiceNoteModule).find(
-        ([key, value]) => value === VoiceNoteComponent
-      )?.[0];
-      if (!voiceNoteComponentKey) {
-        console.error("Could not find voiceNoteComponentKey");
-        this.showPluginLoadingError();
-        return;
-      }
-      bdApi.Patcher.instead(
-        VoiceNoteModule,
-        voiceNoteComponentKey,
-        (thisObject, methodArguments, OriginalComponent) => {
-          const originalNode = OriginalComponent(...methodArguments);
-          try {
-            const props = methodArguments[0];
-            if (!("item" in props)) {
+      for (const key of componentKeys) {
+        bdApi.Patcher.instead(
+          AttachmentModule,
+          key,
+          (thisObject, methodArguments, OriginalComponent) => {
+            const originalNode = OriginalComponent(...methodArguments);
+            const item = methodArguments[0]?.item;
+            if (!item?.originalItem?.waveform) {
               return originalNode;
             }
-            const item = props["item"];
             return BdApi.React.createElement(WithTranscribeButton, { item }, originalNode);
-          } catch (e) {
-            console.error(e);
-            return originalNode;
           }
-        }
-      );
+        );
+      }
     }
     stop() {
       this.abortControllerModuleSearch?.abort();
@@ -444,6 +500,7 @@
       return SettingsPanel;
     }
     migrate() {
+      migrateSettings();
       const versionKey = "version";
       const previousVersion = bdApi.Data.load(versionKey);
       const currentVersion = this.meta.version;
@@ -458,10 +515,7 @@
         return;
       }
       console.log("Migrating from version", previousVersion, "to", currentVersion);
-      if (bdApi.Utils.semverCompare(previousVersion, "0.1.3") > 0) {
-        console.log("Applying migration to version 0.1.3");
-        bdApi.Data.delete("transcriptionCache");
-      }
+      bdApi.Data.delete("transcriptionCache");
       console.log("Finished migrations");
       const changelog = CHANGELOG[currentVersion];
       if (previousVersion !== currentVersion && changelog) {
