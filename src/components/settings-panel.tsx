@@ -7,11 +7,7 @@ import {
   saveSetting,
   Settings,
 } from '../lib/data';
-import {
-  getBaseUrl,
-  getDefaultModel,
-  CUSTOM_DEFAULT_BASE_URL,
-} from '../lib/transcription';
+import { getBaseUrl, getDefaultModel } from '../lib/transcription';
 
 export const SettingsPanel: React.FC = () => {
   const [panelKey, setPanelKey] = useState(0);
@@ -54,7 +50,7 @@ function makeSettingsPanelConfig(currentSettings: Settings) {
   const provider = currentSettings.api.provider;
   const isPreset = provider === 'openai' || provider === 'groq';
 
-  const baseUrlValue = getBaseUrl(currentSettings.api, '');
+  const baseUrlValue = getBaseUrl(currentSettings.api);
   const modelPlaceholder = getDefaultModel(currentSettings.api);
 
   let providerNote: React.ReactNode;
@@ -137,9 +133,9 @@ function makeSettingsPanelConfig(currentSettings: Settings) {
           name: 'Base URL',
           note: isPreset
             ? 'Base URL is set by the provider preset.'
-            : 'The base URL of the API. Leave empty for OpenAI default.',
+            : 'The base URL of the API. Required. To use OpenAI, select its preset instead.',
           value: baseUrlValue,
-          placeholder: CUSTOM_DEFAULT_BASE_URL,
+          placeholder: 'https://api.example.com/v1',
           disabled: isPreset,
         },
         {
@@ -149,7 +145,7 @@ function makeSettingsPanelConfig(currentSettings: Settings) {
           note:
             'Your API token. Will be stored unencrypted on your computer.' +
             (provider === 'custom'
-              ? ' Required unless you set a custom base URL.'
+              ? ' Leave empty if your API does not need one.'
               : ' Required.'),
           value: currentSettings.api.token,
         },

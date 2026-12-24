@@ -9,21 +9,17 @@ export const OPENAI_DEFAULT_MODEL = 'whisper-1';
 export const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
 export const GROQ_DEFAULT_MODEL = 'whisper-large-v3';
 
-export const CUSTOM_DEFAULT_BASE_URL = OPENAI_DEFAULT_BASE_URL;
 export const CUSTOM_DEFAULT_MODEL = OPENAI_DEFAULT_MODEL;
 
-/** Get the base URL for the configured provider */
-export const getBaseUrl = (
-  settings: Settings['api'],
-  fallback = CUSTOM_DEFAULT_BASE_URL,
-) => {
+/** Get the base URL for the configured provider, empty if a custom one is missing */
+export const getBaseUrl = (settings: Settings['api']) => {
   switch (settings.provider) {
     case 'openai':
       return OPENAI_DEFAULT_BASE_URL;
     case 'groq':
       return GROQ_BASE_URL;
     case 'custom':
-      return settings.baseUrl ?? fallback;
+      return settings.baseUrl ?? '';
   }
 };
 
@@ -130,10 +126,10 @@ export const useTranscription = (item: Item) => {
     const settings = loadSettings();
 
     // Only custom endpoints may work without an API key
-    const isCustomEndpoint =
-      settings.api.provider === 'custom' && settings.api.baseUrl !== undefined;
-
-    if (!isCustomEndpoint && settings.api.token === '') {
+    if (
+      !URL.canParse(getBaseUrl(settings.api)) ||
+      (settings.api.provider !== 'custom' && settings.api.token === '')
+    ) {
       BdApi.UI.alert(
         'Invalid configuration',
         'Please configure your API access in the plugin settings.',
