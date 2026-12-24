@@ -116,7 +116,7 @@ export const WithTranscribeButton: React.FC<WithTranscribeButtonProps> = ({
       }
     >
       <div>{children}</div>
-      <TranscribeButton item={item} />
+      <TranscribeButton key={item.uniqueId} item={item} />
     </div>
   );
 };
