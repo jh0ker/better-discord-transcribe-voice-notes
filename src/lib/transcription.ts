@@ -90,8 +90,11 @@ const fetchTranscription = async (
       );
   }
 
-  const { text } = await openaiResponse.json();
-  return text;
+  const result = await openaiResponse.json();
+  if (typeof result?.text !== 'string') {
+    throw new Error('The API response does not contain a transcription');
+  }
+  return result.text;
 };
 
 /** Get the transcription from the cache, a request in progress or a new request. */
