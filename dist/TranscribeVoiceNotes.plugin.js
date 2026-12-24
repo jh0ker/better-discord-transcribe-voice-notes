@@ -1,6 +1,6 @@
 /**
  * @name TranscribeVoiceNotes
- * @version 0.1.6
+ * @version 0.1.7
  * @author jh0ker
  * @authorId 325250926795554816
  * @description Transcribes voice notes in Discord using STT (speech-to-text). Requires your own API key (OpenAI or compatible API).
@@ -63,16 +63,15 @@
   const OPENAI_DEFAULT_MODEL = "whisper-1";
   const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
   const GROQ_DEFAULT_MODEL = "whisper-large-v3";
-  const CUSTOM_DEFAULT_BASE_URL = OPENAI_DEFAULT_BASE_URL;
   const CUSTOM_DEFAULT_MODEL = OPENAI_DEFAULT_MODEL;
-  const getBaseUrl = (settings, fallback = CUSTOM_DEFAULT_BASE_URL) => {
+  const getBaseUrl = (settings) => {
     switch (settings.provider) {
       case "openai":
         return OPENAI_DEFAULT_BASE_URL;
       case "groq":
         return GROQ_BASE_URL;
       case "custom":
-        return settings.baseUrl ?? fallback;
+        return settings.baseUrl ?? "";
     }
   };
   const getDefaultModel = (settings) => {
@@ -85,9 +84,21 @@
         return CUSTOM_DEFAULT_MODEL;
     }
   };
+  const REQUEST_TIMEOUT_MS = 5 * 60 * 1e3;
+  let abortController = new AbortController();
+  const cancelTranscriptions = () => {
+    abortController.abort(new Error("The transcription was cancelled"));
+    abortController = new AbortController();
+  };
   const pendingTranscriptions = /* @__PURE__ */ new Map();
   const fetchTranscription = async (item, settings) => {
-    const voiceNoteResponse = await fetch(item.originalItem.proxy_url);
+    const signal = AbortSignal.any([
+      abortController.signal,
+      AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    ]);
+    const voiceNoteResponse = await fetch(item.originalItem.proxy_url, {
+      signal
+    });
     if (!voiceNoteResponse.ok) {
       throw new Error(`Could not download the voice note (HTTP ${voiceNoteResponse.status})`);
     }
@@ -101,13 +112,17 @@
       body: formData,
       headers: {
         Authorization: `Bearer ${settings.token}`
-      }
+      },
+      signal
     });
     if (!openaiResponse.ok) {
       throw await openaiResponse.json().catch(() => new Error(`The API responded with HTTP ${openaiResponse.status}`));
     }
-    const { text } = await openaiResponse.json();
-    return text;
+    const result = await openaiResponse.json();
+    if (typeof result?.text !== "string") {
+      throw new Error("The API response does not contain a transcription");
+    }
+    return result.text;
   };
   const getTranscription = async (item, settings) => {
     const cached = transcriptionCache.get(item.uniqueId);
@@ -147,8 +162,7 @@
     const transcribeItem = React.useCallback(async () => {
       console.log("Transcribing item", item);
       const settings = loadSettings();
-      const isCustomEndpoint = settings.api.provider === "custom" && settings.api.baseUrl !== void 0;
-      if (!isCustomEndpoint && settings.api.token === "") {
+      if (!URL.canParse(getBaseUrl(settings.api)) || settings.api.provider !== "custom" && settings.api.token === "") {
         BdApi.UI.alert(
           "Invalid configuration",
           "Please configure your API access in the plugin settings."
@@ -233,7 +247,7 @@
         }
       },
       BdApi.React.createElement("div", null, children),
-      BdApi.React.createElement(TranscribeButton, { item })
+      BdApi.React.createElement(TranscribeButton, { key: item.uniqueId, item })
     );
   };
   const SettingsPanel = () => {
@@ -268,7 +282,7 @@
   function makeSettingsPanelConfig(currentSettings) {
     const provider = currentSettings.api.provider;
     const isPreset = provider === "openai" || provider === "groq";
-    const baseUrlValue = getBaseUrl(currentSettings.api, "");
+    const baseUrlValue = getBaseUrl(currentSettings.api);
     const modelPlaceholder = getDefaultModel(currentSettings.api);
     let providerNote;
     switch (provider) {
@@ -349,16 +363,16 @@
             type: "text",
             id: "baseUrl",
             name: "Base URL",
-            note: isPreset ? "Base URL is set by the provider preset." : "The base URL of the API. Leave empty for OpenAI default.",
+            note: isPreset ? "Base URL is set by the provider preset." : "The base URL of the API. Required. To use OpenAI, select its preset instead.",
             value: baseUrlValue,
-            placeholder: CUSTOM_DEFAULT_BASE_URL,
+            placeholder: "https://api.example.com/v1",
             disabled: isPreset
           },
           {
             type: "text",
             id: "token",
             name: "API Key",
-            note: "Your API token. Will be stored unencrypted on your computer." + (provider === "custom" ? " Required unless you set a custom base URL." : " Required."),
+            note: "Your API token. Will be stored unencrypted on your computer." + (provider === "custom" ? " Leave empty if your API does not need one." : " Required."),
             value: currentSettings.api.token
           },
           {
@@ -374,6 +388,31 @@
     ];
   }
   const CHANGELOG = {
+    "0.1.7": {
+      blurb: "Discord moved things around again",
+      changes: [
+        {
+          type: "fixed",
+          title: "Fixed",
+          items: [
+            "The plugin works again with the latest Discord version",
+            "The plugin still loads if Discord takes long to start",
+            'Errors show a readable message instead of "{}"',
+            "Leaving a channel while transcribing no longer lets you start a second request",
+            "Requests without an answer stop after 5 minutes, so you can try again"
+          ]
+        },
+        {
+          type: "changed",
+          title: "Changed",
+          items: [
+            "Each provider preset keeps its own API key and model. Your current ones stay with the preset you have selected.",
+            'The "None (Custom)" preset needs a base URL. To use OpenAI, select the OpenAI preset.',
+            'Voice notes without speech show "No speech detected"'
+          ]
+        }
+      ]
+    },
     "0.1.6": {
       blurb: "Discord moved things around again",
       changes: [
@@ -454,17 +493,17 @@
         ".url"
       );
       this.abortControllerModuleSearch?.abort();
-      const abortController = new AbortController();
-      this.abortControllerModuleSearch = abortController;
+      const abortController2 = new AbortController();
+      this.abortControllerModuleSearch = abortController2;
       const errorTimeout = setTimeout(() => {
         console.error("Could not find AttachmentModule");
         this.showPluginLoadingError();
       }, 1e4);
       const AttachmentModule = await bdApi.Webpack.waitForModule(attachmentModuleFilter, {
-        signal: abortController.signal
+        signal: abortController2.signal
       });
       clearTimeout(errorTimeout);
-      if (abortController.signal.aborted) {
+      if (abortController2.signal.aborted) {
         console.warn("Plugin loading aborted");
         return;
       }
@@ -493,6 +532,7 @@
     }
     stop() {
       this.abortControllerModuleSearch?.abort();
+      cancelTranscriptions();
       bdApi.Patcher.unpatchAll();
       bdApi.DOM.removeStyle(this.meta.name);
     }
