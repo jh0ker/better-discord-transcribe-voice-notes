@@ -4,6 +4,7 @@ import { Item, WithTranscribeButton } from './components/transcribe-button';
 import { SettingsPanel } from './components/settings-panel';
 import { migrateSettings } from './lib/data';
 import { bdApi } from './lib/shared';
+import { cancelTranscriptions } from './lib/transcription';
 import { CHANGELOG } from './changelog';
 
 import styles from './styles.css?raw';
@@ -86,6 +87,7 @@ class TranscribeVoiceNotes implements Plugin {
 
   stop(): void {
     this.abortControllerModuleSearch?.abort();
+    cancelTranscriptions();
     bdApi.Patcher.unpatchAll();
     bdApi.DOM.removeStyle(this.meta.name);
   }

@@ -35,6 +35,16 @@ export const getDefaultModel = (settings: Settings['api']) => {
   }
 };
 
+const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
+
+let abortController = new AbortController();
+
+/** Cancel all requests in progress. */
+export const cancelTranscriptions = () => {
+  abortController.abort(new Error('The transcription was cancelled'));
+  abortController = new AbortController();
+};
+
 /** Requests in progress by item ID, so that remounting doesn't start another one. */
 const pendingTranscriptions: Map<string, Promise<string>> = new Map();
 
@@ -42,8 +52,15 @@ const fetchTranscription = async (
   item: Item,
   settings: Settings['api'],
 ): Promise<string> => {
+  const signal = AbortSignal.any([
+    abortController.signal,
+    AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  ]);
+
   // Download the file
-  const voiceNoteResponse = await fetch(item.originalItem.proxy_url);
+  const voiceNoteResponse = await fetch(item.originalItem.proxy_url, {
+    signal,
+  });
   if (!voiceNoteResponse.ok) {
     throw new Error(
       `Could not download the voice note (HTTP ${voiceNoteResponse.status})`,
@@ -63,6 +80,7 @@ const fetchTranscription = async (
     headers: {
       Authorization: `Bearer ${settings.token}`,
     },
+    signal,
   });
   if (!openaiResponse.ok) {
     throw await openaiResponse
